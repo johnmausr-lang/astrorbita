@@ -1,0 +1,9 @@
+{$DOMAIN} {
+  encode zstd gzip
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy same-origin
+    X-Frame-Options SAMEORIGIN
+  }
+  reverse_proxy game:3000
+}
