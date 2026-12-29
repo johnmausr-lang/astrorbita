@@ -1,0 +1,17 @@
+{
+  "framework": null,
+  "installCommand": "tar -xzf runtime.tar.gz && node prepare-vercel.cjs",
+  "buildCommand": "node prepare-vercel.cjs",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/*.js": {
+      "includeFiles": "{vercel-server.cjs,questions.txt,eras.txt,extra.txt,packs.txt,show.js,records.js}",
+      "maxDuration": 300
+    }
+  },
+  "rewrites": [
+    {"source":"/portrait/:id","destination":"/api/site?view=portrait&person=:id"},
+    {"source":"/join-qr","destination":"/api/site?view=qr"},
+    {"source":"/healthz","destination":"/api/site?view=health"}
+  ]
+}
