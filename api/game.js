@@ -168,7 +168,7 @@ function end(r, finished = true) {
   r.phase = "end";
   r.until = null;
   r.left = null;
-  records.save(r, finished);
+  r.finished = finished;
 }
 function broadcast(r) {
   r.touch = Date.now();
@@ -181,11 +181,14 @@ function broadcast(r) {
     right,
     answers = {},
     votes = {},
-    touch,
+    touch, connections, uid, version, finished,
     ...pub
   } = r;
   for (let s of io.sockets.sockets.values())
-    if (s.room === r) {
+    if (s.room?.uid === r.uid && s.room.version < r.version) {
+      if(s.user.id!==r.host && !r.players.some(p=>p.id===s.user.id)){s.room=null;continue;}
+      s.room.version=r.version;
+      s.room.until=r.until;
       const id = s.user.id,
         host = id === r.host,
         open = r.phase === "show";
@@ -198,8 +201,8 @@ function broadcast(r) {
         boosted: !!boosts[id],
         players: r.players.map(({ log, ...p }) => ({
           ...p,
-          online: [...io.sockets.sockets.values()].some(
-            (t) => t.room === r && t.user.id === p.id,
+          online: Object.values(connections).some(
+            (t) => t.id===p.id && t.until>Date.now(),
           ),
           answered:
             r.phase === "ballot"
@@ -226,106 +229,144 @@ function broadcast(r) {
       });
     }
 }
-function expire(r) {
-  if (r.until && Date.now() >= r.until) {
-    reveal(r);
-    broadcast(r);
-  }
+// Shared rooms for the Vercel deployment. Keep REST credentials server-side.
+const [url, token] = [
+  [env.ASTRORBITA_KV_REST_API_URL, env.ASTRORBITA_KV_REST_API_TOKEN],
+  [env.KV_REST_API_URL, env.KV_REST_API_TOKEN],
+  [env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN],
+].find(([endpoint, secret]) => endpoint && secret) || [];
+const shared = Boolean(url && token);
+const ns = 'million:v2:' + (env.VERCEL_ENV || 'local') + ':';
+const keyOf = code => ns + 'room:' + code;
+const sessionKey = key => ns + 'user:' + require("node:crypto").createHash('sha256').update(key).digest('hex');
+const storeError = 'Нет связи с хранилищем комнат. Проверьте подключение Redis и повторите попытку.';
+async function redis(...args) {
+  const res = await fetch(url, {
+    method:'POST', headers: { Authorization:'Bearer '+token, 'Content-Type':'application/json' },
+    body:JSON.stringify(args), signal:AbortSignal.timeout(4500), redirect:'error'
+  });
+  if (!res.ok) throw Error('Redis HTTP '+res.status);
+  const data = await res.json();
+  if (data.error || !Object.hasOwn(data,'result')) throw Error('Redis command failed');
+  return data.result;
 }
-setInterval(() => {
-  for (let r of rooms.values()) {
-    expire(r);
-    if (Date.now() - r.touch > 86400000) rooms.delete(r.code);
+// Use canonical questions so deck.includes() and seen.has() survive a round trip.
+const allQuestions = Object.values(bank).flat();
+const refs = new Map(allQuestions.map((q,i)=>[q,i]));
+function encode(r) {
+  const {seen,deck,spare,...rest} = r;
+  return JSON.stringify({...rest,seen:seen && [...seen].map(q=>refs.get(q)),
+    deck:deck?.map(q=>refs.get(q)),spare:refs.get(spare)});
+}
+function decode(raw) {
+  const r = JSON.parse(raw);
+  if(r.seen) r.seen = new Set(r.seen.map(i=>allQuestions[i]));
+  if(r.deck) r.deck = r.deck.map(i=>allQuestions[i]);
+  if(r.spare != null) r.spare = allQuestions[r.spare];
+  return r;
+}
+// One atomic compare-and-set per action. Poll only the revision, not the deck.
+const CAS = `
+local v = redis.call('HGET',KEYS[1],'v') or '0'
+if v ~= ARGV[1] then return 0 end
+redis.call('HSET',KEYS[1],'v',ARGV[2],'data',ARGV[3])
+redis.call('EXPIRE',KEYS[1],86400)
+return 1`;
+async function readRoom(code) {
+  const value=shared ? await redis('HGET',keyOf(code),'data') : rooms.get(code);
+  return value ? decode(value) : null;
+}
+async function commit(r) {
+  const old = r.version || 0;
+  r.version = old+1;
+  r.touch = Date.now();
+  const data = encode(r);
+  if(shared) return await redis('EVAL',CAS,1,keyOf(r.code),String(old),String(r.version),data)===1;
+  if ((JSON.parse(rooms.get(r.code)||'{}').version||0)!==old) return false;
+  rooms.set(r.code,data);
+  return true;
+}
+function deliver(r) {
+  broadcast(r);
+}
+async function change(s,act,v) {
+  if(!s.user) return;
+  if(!shared && act==='create' && v?.solo!==true) return s.emit('warn','Подключите Upstash Redis к проекту Vercel и выполните Redeploy.');
+  const code = act==='join' ? String(v).trim() : s.room?.code;
+  if(act!=='create' && !/^\d{6}$/.test(code||'')) return;
+  const original = s.room;
+  for(let i=0;i<16;i++) {
+    const room = act==='create' ? null : await readRoom(code);
+    if(act!=='create' && !room) {
+      if(act==='disconnect') return;
+      return s.emit('warn',shared ? 'Комната не найдена. Проверьте код или создайте новую комнату.' : 'Для сетевой игры подключите Upstash Redis и выполните Redeploy.');
+    }
+    if(room && act!=='join' && (room.uid!==original.uid ||
+      (room.host!==s.user.id && !room.players.some(p=>p.id===s.user.id)))) return;
+    const oldPhase=room?.phase;
+    const r = applyAction(s,act,v,room);
+    if(!r) return;
+    r.uid ??= randomUUID();
+    r.connections ??= {};
+    for(const [k,c] of Object.entries(r.connections)) if(c.until<Date.now()) delete r.connections[k];
+    const leaving = act==='leave'||act==='disconnect';
+    if(leaving) delete r.connections[s.id];
+    else if(s.connected) r.connections[s.id]={id:s.user.id,until:Date.now()+100000};
+    if(await commit(r)) {
+      if(!leaving && s.connected) {
+        s.room={code:r.code,uid:r.uid,version:0};
+        s.pulse=Date.now();
+      } else s.room=null;
+      if(r.finished!==undefined && oldPhase!=="end") {
+        try { records.save(r,r.finished); } catch { console.error('Result save failed'); }
+      }
+      deliver(r);
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,randomInt(10,65)));
   }
-  for (let [k, v] of codes) if (v.until < Date.now()) codes.delete(k);
-}, 300);
-io.on("connection", (s) => {
-  const fail = (m) => s.emit("warn", m);
-  function login(user, key = randomUUID()) {
-    s.user = user;
-    sessions.set(key, user);
-    if (user.guest) records.remember(key, user);
-    s.emit("user", { ...user, key });
-  }
-  let saved =
-    sessions.get(s.handshake.auth.key) ||
-    (guests && records.resume(s.handshake.auth.key));
-  s.emit("config", {
-    topics,
-    levels,
-    eraRules,
-    mail: !!mail,
-    guests,
-    resume: !!saved,
-  });
-
-  if (saved) login(saved, s.handshake.auth.key);
-  s.on("resumeGuest", (key) => {
-    if (s.user || !guests) return;
-    const u = records.resume(key);
-    if (u) login(u, key);
-    else fail("Профиль не найден");
-  });
-  s.on("auth", async (data) => {
-    if (s.user || !data) return;
-    const name = String(data.name || "")
-        .trim()
-        .slice(0, 18),
-      email = String(data.email || "")
-        .trim()
-        .toLowerCase();
-    if (!name) return fail("Введите имя");
-    if (guests && data.guest)
-      return login({ name, id: randomUUID(), guest: true });
-    if (!mail || !/^\S+@[^@\s]+\.\w+$/.test(email) || email.length > 200)
-      return fail("Проверьте почту");
-    const c = codes.get(email),
-      now = Date.now();
-    if (data.pin) {
-      if (!c || c.until < now || ++c.tries > 5 || c.pin !== data.pin)
-        return fail("Код неверный или устарел");
-      codes.delete(email);
-      db.prepare(
-        "INSERT OR IGNORE INTO users(id,email,name) VALUES(?,?,?)",
-      ).run(randomUUID(), email, name);
-      return login(
-        db.prepare("SELECT id,name FROM users WHERE email=?").get(email),
-      );
+  s.emit('warn','Комната занята. Повторите действие.');
+}
+function enqueue(s,act,v) {
+  s.chain=(s.chain||Promise.resolve()).then(()=>change(s,act,v)).catch(()=>s.emit('warn',storeError));
+}
+let checking=false;
+setInterval(async()=>{
+  if(checking) return;
+  checking=true;
+  try {
+    const now=Date.now();
+    for(const [k,v] of codes) if(v.until<now) codes.delete(k);
+    for(const [k,v] of rooms) if(now-JSON.parse(v).touch>86400000) rooms.delete(k);
+    const active = new Map();
+    for(const s of io.sockets.sockets.values()) if(s.room){
+      if(!active.has(s.room.code)) active.set(s.room.code,s);
+      if(now-s.pulse>45000){s.pulse=now;enqueue(s,'pulse');}
     }
-    const ip = s.handshake.address,
-      lim = limits.get(ip) || [];
-    const recent = lim.filter((t) => now - t < 600000);
-    if (recent.length >= 20 || (c && now < c.until - 540000))
-      return fail("Попробуйте позже");
-    limits.set(ip, [...recent, now]);
-    const pin = String(randomInt(100000, 1000000));
-    codes.set(email, { pin, until: now + 600000, tries: 0 });
-    try {
-      await mail.sendMail({
-        from: env.MAIL_FROM,
-        to: { address: email },
-        subject: "Путь к миллиону",
-        text: "Код входа на 10 минут — " + pin,
-      });
-      s.emit("sent");
-    } catch {
-      codes.delete(email);
-      fail("Не удалось отправить письмо");
+    await Promise.all([...active].map(async ([code,s])=>{
+      const current=s.room;
+      const version=shared ? await redis('HGET',keyOf(code),'v') : JSON.parse(rooms.get(code)||'{}').version;
+      if(s.room!==current) return;
+      if(version && +version>current.version) {
+        const r=await readRoom(code);
+        if(r) deliver(r);
+      }
+      if(s.room?.until && Date.now()>=s.room.until) enqueue(s,'expire');
+      s.syncError=false;
+    }));
+  } catch {
+    for(const s of io.sockets.sockets.values()) if(s.room&&!s.syncError){s.syncError=true;s.emit('warn',storeError);}
+  } finally { checking=false; }
+},800).unref();
+function applyAction(s,act,v,r) {
+    const fail=m=>{s.emit("warn",m);};
+    const {id,name}=s.user;
+    if(r?.until && Date.now()>=r.until) {
+      reveal(r);
+      if(!["join","leave","disconnect"].includes(act)) return r;
     }
-  });
-  s.on("rank", (avatar = 0) => {
-    if (s.user) {
-      const list = records.ranking(s.user.id, avatar);
-      if (list) s.emit("rank", list);
-    }
-  });
-  s.on("profile", () => {
-    if (s.user) s.emit("profile", records.profile(s.user.id));
-  });
-  s.on("act", (act, v) => {
-    if (!s.user) return;
-    let { id, name } = s.user,
-      r = s.room;
+    if(act==="expire") return;
+    if(act==="pulse" || act==="disconnect") return r;
     if (act === "create" && topics.includes(v?.topic)) {
       let code;
       do {
@@ -367,9 +408,9 @@ io.on("connection", (s) => {
         if (r.era) launch(r);
         else deal(r);
       }
-      rooms.set(code, r);
+
     } else if (act === "join") {
-      r = rooms.get(String(v));
+
       if (!r) return fail("Комната не найдена");
       if (r.host !== id && !r.players.some((p) => p.id === id)) {
         if (r.phase !== "lobby" || r.players.length >= 10)
@@ -387,11 +428,9 @@ io.on("connection", (s) => {
     else if (act === "leave") {
       if (r.phase === "lobby" && r.host !== id)
         r.players = r.players.filter((p) => p.id !== id);
-      s.room = null;
-      broadcast(r);
-      return;
+      return r;
     } else {
-      expire(r);
+
       let host = id === r.host,
         playing = r.phase === "play",
         active = !host && (!r.active || r.active === id);
@@ -526,11 +565,107 @@ io.on("connection", (s) => {
         r.used.push(v);
       } else return;
     }
-    s.room = r;
-    broadcast(r);
+    return r;
+}
+io.on("connection", async (s) => {
+  const fail = (m) => s.emit("warn", m);
+  async function login(user, key = randomUUID()) {
+    if(s.loggingIn || s.user) return;
+    s.loggingIn=true;
+    try {
+      if(shared) await redis("SET",sessionKey(key),JSON.stringify(user),"EX",user.guest?2592000:86400);
+    } catch { return fail(storeError); } finally {s.loggingIn=false;}
+    s.user = user;
+    if(!shared) sessions.set(key, user);
+    if (!shared && user.guest) records.remember(key, user);
+    s.emit("user", { ...user, key });
+  }
+  async function restore(key) {
+    if(typeof key!=="string" || key.length!==36) return;
+    if(!shared) return sessions.get(key) || (guests && records.resume(key));
+    const u=JSON.parse(await redis("GET",sessionKey(key)));
+    if(u && (u.guest?guests:mail)) return u;
+  }
+  let saved;
+  try { saved=await restore(s.handshake.auth.key); }
+  catch { s.emit("warn",storeError); return; }
+  s.emit("config", {
+    topics,
+    levels,
+    eraRules,
+    mail: !!mail,
+    guests,
+    resume: !!saved,
   });
-  s.on("disconnect", () => {
-    if (s.room) broadcast(s.room);
+
+  if (saved) await login(saved, s.handshake.auth.key);
+  s.on("resumeGuest", async (key) => {
+    if (s.user || !guests) return;
+    let u;
+    try {u=await restore(key);} catch {return fail(storeError);}
+    if (u?.guest) login(u, key);
+    else fail("Профиль не найден");
   });
+  s.on("auth", async (data) => {
+    if (s.user || !data) return;
+    const name = String(data.name || "")
+        .trim()
+        .slice(0, 18),
+      email = String(data.email || "")
+        .trim()
+        .toLowerCase();
+    if (!name) return fail("Введите имя");
+    if (guests && data.guest)
+      return login({ name, id: randomUUID(), guest: true });
+    if (!mail || !/^\S+@[^@\s]+\.\w+$/.test(email) || email.length > 200)
+      return fail("Проверьте почту");
+    const c = codes.get(email),
+      now = Date.now();
+    if (data.pin) {
+      if (!c || c.until < now || ++c.tries > 5 || c.pin !== data.pin)
+        return fail("Код неверный или устарел");
+      codes.delete(email);
+      db.prepare(
+        "INSERT OR IGNORE INTO users(id,email,name) VALUES(?,?,?)",
+      ).run(randomUUID(), email, name);
+      return login(
+        db.prepare("SELECT id,name FROM users WHERE email=?").get(email),
+      );
+    }
+    const ip = s.handshake.address,
+      lim = limits.get(ip) || [];
+    const recent = lim.filter((t) => now - t < 600000);
+    if (recent.length >= 20 || (c && now < c.until - 540000))
+      return fail("Попробуйте позже");
+    limits.set(ip, [...recent, now]);
+    const pin = String(randomInt(100000, 1000000));
+    codes.set(email, { pin, until: now + 600000, tries: 0 });
+    try {
+      await mail.sendMail({
+        from: env.MAIL_FROM,
+        to: { address: email },
+        subject: "Путь к миллиону",
+        text: "Код входа на 10 минут — " + pin,
+      });
+      s.emit("sent");
+    } catch {
+      codes.delete(email);
+      fail("Не удалось отправить письмо");
+    }
+  });
+  s.on("rank", (avatar = 0) => {
+    if (s.user) {
+      const list = records.ranking(s.user.id, avatar);
+      if (list) s.emit("rank", list);
+    }
+  });
+  s.on("profile", () => {
+    if (s.user) s.emit("profile", records.profile(s.user.id));
+  });
+  s.on("act",(act,v)=>{
+    if(["expire","disconnect","pulse"].includes(act)) return;
+    enqueue(s,act,v);
+  });
+  s.on("disconnect",()=>enqueue(s,"disconnect"));
 });
 module.exports = http;
