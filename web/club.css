@@ -1,0 +1,236 @@
+.skin {
+  background:
+    radial-gradient(ellipse at 10% 110%, #653ff8aa, transparent 65%),
+    linear-gradient(120deg, #13276e, #151237);
+  border: 1px solid #adadff55;
+  border-radius: 20px;
+  box-shadow: inset 0 2px #ffffff12;
+}
+.forest {
+  background:
+    radial-gradient(ellipse at 15% 120%, #43da94, transparent 70%),
+    linear-gradient(125deg, #135773, #082837);
+}
+.dawn {
+  background:
+    radial-gradient(ellipse at 10% 120%, #ffb84e, transparent 60%),
+    linear-gradient(135deg, #a53164, #3a1a64);
+}
+.cosmos {
+  background:
+    radial-gradient(#fff7 1px, transparent 1.5px) 0 0/24px 23px,
+    radial-gradient(ellipse at 10% 110%, #ed75ef, transparent 55%),
+    linear-gradient(135deg, #4c21bf, #020737);
+}
+.identity {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.identity h3 {
+  font-size: 23px;
+  margin-bottom: 6px;
+}
+.identity span {
+  font-size: 13px;
+  color: #eeefff;
+}
+.pfp {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 76px;
+  height: 76px;
+  flex: none;
+  isolation: isolate;
+  transition: transform 0.35s;
+}
+.pfp:hover {
+  transform: rotate(-5deg) scale(1.09);
+}
+.pfp img,
+.pfp .face {
+  width: calc(100% - 9px);
+  height: auto;
+  aspect-ratio: 1;
+  filter: none;
+  border: 2px solid #121432;
+  object-fit: cover;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.pfp:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--rim, #ced4ff);
+  z-index: -1;
+  animation: orbit 6s linear infinite;
+  box-shadow: 0 0 17px var(--aura, #4859ac77);
+}
+.solar {
+  --rim: repeating-conic-gradient(
+    #db6b10,
+    #fff198 32deg,
+    #ffad11 50deg,
+    #db6b10 72deg
+  );
+  --aura: #febf5188;
+}
+.ice {
+  --rim: conic-gradient(#04bce6, #e7ffff, #35d8ff, #334afa, #04bce6);
+  --aura: #46fcff99;
+}
+.pulse {
+  --rim: conic-gradient(#c17fff, #ff3593, #ffd365, #34f2ec, #c17fff);
+  --aura: #c06fffaa;
+}
+.honors,
+.goods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.honors > div,
+.goods section {
+  display: grid;
+  text-align: center;
+  justify-items: center;
+  align-content: center;
+  gap: 7px;
+  padding: 12px 6px;
+}
+.honors > div {
+  background: #ffffff08;
+  border: 1px solid #fff2;
+  border-radius: 16px;
+  filter: grayscale(1);
+  opacity: 0.69;
+}
+.honors .won {
+  background: linear-gradient(150deg, #ffce4926, #7d491626);
+  border-color: #e1b75866;
+  filter: none;
+  opacity: 1;
+}
+.honors span {
+  font-size: 12px;
+  color: #ffdd7d;
+}
+.honors small {
+  font-size: 12px;
+}
+.goods button,
+.hint {
+  padding: 9px;
+  font-size: 14px;
+}
+.goods .pfp {
+  width: 58px;
+  height: 58px;
+}
+.inspect {
+  padding: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#crop {
+  border-radius: 50%;
+  margin: auto;
+}
+.player .inspect:hover .face {
+  transform: scale(1.1) rotate(6deg);
+}
+.inspect .face {
+  transition: transform 0.24s;
+  flex: none;
+}
+.illustration {
+  border: 0;
+  box-shadow: inset 0 0 0 1px #fff3;
+  cursor: zoom-in;
+}
+.illustration.largeArt {
+  width: 100%;
+  cursor: default;
+}
+.answer:not(:disabled):hover .tag {
+  transform: rotate(-10deg) scale(1.14);
+  background: #ffd264;
+  color: #141236;
+}
+.answer .tag {
+  transition:
+    transform 0.24s,
+    background 0.24s;
+}
+.answer.selected {
+  animation: mark 0.4s ease-out;
+}
+.won img,
+.turn .nametag {
+  animation: glow 2.4s ease-in-out infinite alternate;
+}
+button.line {
+  width: 100%;
+  font-weight: 400;
+}
+aside {
+  padding: 12px;
+  background: #1f346a;
+  border: 1px solid #849eff77;
+  border-radius: 15px;
+  overflow-wrap: anywhere;
+}
+@keyframes mark {
+  50% {
+    transform: scale(1.025);
+    box-shadow: 0 0 22px #ffc54588;
+  }
+}
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes glow {
+  to {
+    box-shadow: 0 0 16px #f8c13b80;
+  }
+}
+@media (max-width: 600px) {
+  .pfp {
+    width: 62px;
+    height: 62px;
+  }
+  .identity {
+    padding: 12px;
+  }
+  .goods button {
+    font-size: 12px;
+  }
+  .panel .row .inspect {
+    padding: 0;
+  }
+}
+.identity .pfp.plain {
+  --rim: conic-gradient(#829aff, #fff 9%, #8993ff 19%, #d2eaff 65%, #829aff);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .identity .pfp {
+    animation: floatPortrait 4s ease-in-out infinite;
+  }
+  .goods button:not(:disabled):hover .pfp {
+    transform: translateY(-4px) scale(1.08);
+  }
+}
+@keyframes floatPortrait {
+  50% {
+    translate: 0 -3px;
+  }
+}

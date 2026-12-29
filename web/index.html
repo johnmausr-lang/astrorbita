@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Путь к миллиону</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/studio.css" />
+  <link rel="stylesheet" href="/club.css" />
+  <link rel="stylesheet" href="/show.css" />
+  <script type="importmap">
+    { "imports": { "three": "/three/three.module.js" } }
+  </script>
+  <body>
+    <div id="studio">
+      <div id="lights"></div>
+      <div class="floor"></div>
+    </div>
+    <header>
+      <button onclick="home()" class="brand">
+        <img src="/icons/crown.svg" class="gold" />Путь к миллиону</button
+      ><button id="sound" aria-label="Звук" onclick="soundMenu()">
+        <img src="/icons/volume-2.svg" /></button
+      ><button onclick="rank()"><img src="/icons/trophy.svg" />Рейтинг</button
+      ><button id="account" onclick="profile()">Войти</button>
+    </header>
+    <main id="main"></main>
+    <dialog id="modal"></dialog>
+    <div id="toast"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/narration.js"></script>
+    <script src="/extra-voice.js"></script>
+    <script src="/flags.js"></script>
+    <script src="/studio.js"></script>
+    <script src="/gsap.js"></script>
+    <script type="module" src="/set.js"></script>
+    <script src="/app.js"></script>
+    <script src="/show.js"></script>
+    <script src="/stats.js"></script>
+    <script src="/club.js"></script>
+    <script type="module" src="/crown.js"></script>
+  </body>
+</html>
